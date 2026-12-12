@@ -9,15 +9,16 @@ import java.util.Locale;
 
 /**
  * Subscription usage — what {@code GET /usage} reports about how much of each
- * plan's five-hour and weekly quota is already spent.
+ * plan's quota is already spent: five-hour and weekly windows for Claude and
+ * Codex, and the monthly Vibe Code allowance for Mistral.
  *
- * <p>The two keys name <em>plans</em>, not agents: {@code claude_code} and
- * {@code codex} deliberately do not match the agent ids from {@code GET /agents},
- * because one subscription can back several harnesses. Nothing here maps
- * {@code codex} onto an adapter or reads a session's agent as the quota it draws
- * from; both are labelled by plan.
+ * <p>The keys name <em>plans</em>, not agents: {@code claude_code}, {@code codex}
+ * and {@code mistral} deliberately do not match the agent ids from
+ * {@code GET /agents}, because one subscription can back several harnesses.
+ * Nothing here maps {@code codex} onto an adapter or reads a session's agent as
+ * the quota it draws from; all are labelled by plan.
  *
- * <p>Only enabled subscriptions are returned; either key can be omitted and
+ * <p>Only enabled subscriptions are returned; any key can be omitted and
  * an empty response means there are no enabled plans. A returned plan can carry
  * an {@code error} while the other reads fine, so each is read independently.
  */
@@ -25,6 +26,7 @@ final class Usage {
 
     static final String CLAUDE_CODE = "claude_code";
     static final String CODEX = "codex";
+    static final String MISTRAL = "mistral";
 
     /** How a plan's own {@code error} string should be acted on. */
     enum Trouble {
@@ -87,7 +89,7 @@ final class Usage {
         }
     }
 
-    /** One subscription's pair of windows, plus whatever went wrong reading it. */
+    /** One subscription's quota windows, plus whatever went wrong reading it. */
     static final class Plan {
         final String key;
         /** Plan name for the UI — never an agent id. */
@@ -95,6 +97,8 @@ final class Usage {
         /** Null when the provider gave nothing for that window. */
         final Window fiveHour;
         final Window weekly;
+        /** The Mistral plan's only window: the monthly Vibe Code allowance. */
+        final Window monthly;
         /** The server's short reason, or empty on a clean read. */
         final String error;
         /**
@@ -106,18 +110,19 @@ final class Usage {
         /** When the windows in hand were actually read, in epoch millis. */
         final long readAtMillis;
 
-        Plan(String key, String label, Window fiveHour, Window weekly, String error,
-             boolean stale, long readAtMillis) {
+        Plan(String key, String label, Window fiveHour, Window weekly, Window monthly,
+             String error, boolean stale, long readAtMillis) {
             this.key = key;
             this.label = label;
             this.fiveHour = fiveHour;
             this.weekly = weekly;
+            this.monthly = monthly;
             this.error = error == null ? "" : error;
             this.stale = stale;
             this.readAtMillis = readAtMillis;
         }
 
-        boolean hasWindows() { return fiveHour != null || weekly != null; }
+        boolean hasWindows() { return fiveHour != null || weekly != null || monthly != null; }
 
         Trouble trouble() { return classify(error); }
 
@@ -126,26 +131,29 @@ final class Usage {
             JSONObject o = response.optJSONObject(key);
             String error = o == null || o.isNull("error") ? "" : o.optString("error", "");
             return new Plan(key, label, Window.from(o, "five_hour"), Window.from(o, "weekly"),
-                    error, false, readAtMillis);
+                    Window.from(o, "monthly"), error, false, readAtMillis);
         }
     }
 
     /** Null when this subscription was omitted by the server. */
     final Plan claudeCode;
     final Plan codex;
+    final Plan mistral;
     private final long responseReadAtMillis;
 
-    private Usage(Plan claudeCode, Plan codex, long responseReadAtMillis) {
+    private Usage(Plan claudeCode, Plan codex, Plan mistral, long responseReadAtMillis) {
         this.claudeCode = claudeCode;
         this.codex = codex;
+        this.mistral = mistral;
         this.responseReadAtMillis = responseReadAtMillis;
     }
 
     /** Only returned plans, in the order the screen lists them. */
     List<Plan> plans() {
-        List<Plan> plans = new ArrayList<>(2);
+        List<Plan> plans = new ArrayList<>(3);
         if (claudeCode != null) plans.add(claudeCode);
         if (codex != null) plans.add(codex);
+        if (mistral != null) plans.add(mistral);
         return Collections.unmodifiableList(plans);
     }
 
@@ -161,7 +169,8 @@ final class Usage {
     static Usage from(JSONObject response, long readAtMillis) {
         return new Usage(
                 Plan.from(response, CLAUDE_CODE, "Claude Code", readAtMillis),
-                Plan.from(response, CODEX, "Codex", readAtMillis), readAtMillis);
+                Plan.from(response, CODEX, "Codex", readAtMillis),
+                Plan.from(response, MISTRAL, "Mistral", readAtMillis), readAtMillis);
     }
 
     /**
@@ -197,7 +206,8 @@ final class Usage {
     static Usage merge(Usage previous, Usage fresh) {
         if (previous == null) return fresh;
         return new Usage(carry(previous.claudeCode, fresh.claudeCode),
-                carry(previous.codex, fresh.codex), fresh.responseReadAtMillis);
+                carry(previous.codex, fresh.codex),
+                carry(previous.mistral, fresh.mistral), fresh.responseReadAtMillis);
     }
 
     private static Plan carry(Plan previous, Plan fresh) {
@@ -206,7 +216,7 @@ final class Usage {
         if (!previous.hasWindows()) return fresh;
         if (fresh.trouble() != Trouble.TRANSIENT) return fresh;
         return new Plan(fresh.key, fresh.label, previous.fiveHour, previous.weekly,
-                fresh.error, true, previous.readAtMillis);
+                previous.monthly, fresh.error, true, previous.readAtMillis);
     }
 
     /**

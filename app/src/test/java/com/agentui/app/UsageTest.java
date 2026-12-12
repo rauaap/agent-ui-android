@@ -124,6 +124,37 @@ public class UsageTest {
         assertEquals(Usage.Trouble.NONE, usage.claudeCode.trouble());
     }
 
+    /* ---------------------------------------------------------------- */
+    /* the Mistral plan's monthly window                                */
+    /* ---------------------------------------------------------------- */
+
+    @Test
+    public void mistralPlanReportsItsMonthlyWindow() throws Exception {
+        Usage usage = parse("{\"mistral\":{\"monthly\":{\"used_percent\":0.8,"
+                + "\"reset_at\":1798761600},\"error\":null}}");
+
+        assertEquals("Mistral", usage.mistral.label);
+        assertEquals(0.8, usage.mistral.monthly.usedPercent, 0.001);
+        assertEquals(Long.valueOf(1798761600L), usage.mistral.monthly.resetAt);
+        // The Mistral plan has one window; the others are absent, not zero.
+        assertNull(usage.mistral.fiveHour);
+        assertNull(usage.mistral.weekly);
+        assertTrue(usage.mistral.hasWindows());
+        assertNull(usage.claudeCode);
+        assertNull(usage.codex);
+        assertEquals(1, usage.plans().size());
+    }
+
+    @Test
+    public void unauthenticatedMistralHasNoWindows() throws Exception {
+        Usage usage = parse("{\"mistral\":{\"monthly\":null,"
+                + "\"error\":\"not authenticated\"}}");
+
+        assertFalse(usage.mistral.hasWindows());
+        assertNull(usage.mistral.monthly);
+        assertEquals(Usage.Trouble.UNAUTHENTICATED, usage.mistral.trouble());
+    }
+
     @Test
     public void classifiesTheDocumentedReasons() {
         assertEquals(Usage.Trouble.NONE, Usage.classify(null));
@@ -162,6 +193,23 @@ public class UsageTest {
         // The plan that read fine is untouched by its neighbour's trouble.
         assertFalse(merged.codex.stale);
         assertEquals(7.0, merged.codex.fiveHour.usedPercent, 0.001);
+    }
+
+    /** The Mistral plan carries its one window through a transient failure. */
+    @Test
+    public void transientFailureKeepsTheLastGoodMonthlyWindow() throws Exception {
+        Usage previous = parse("{\"mistral\":{\"monthly\":{\"used_percent\":0.8,"
+                + "\"reset_at\":1798761600},\"error\":null}}");
+        Usage fresh = parse("{\"mistral\":{\"monthly\":null,"
+                + "\"error\":\"unreachable: timed out\"}}");
+
+        Usage merged = Usage.merge(previous, fresh);
+
+        assertTrue(merged.mistral.stale);
+        assertEquals(0.8, merged.mistral.monthly.usedPercent, 0.001);
+        assertNull(merged.mistral.fiveHour);
+        assertNull(merged.mistral.weekly);
+        assertEquals(READ_AT, merged.mistral.readAtMillis);
     }
 
     /** Losing authentication is news; it must not hide behind old numbers. */

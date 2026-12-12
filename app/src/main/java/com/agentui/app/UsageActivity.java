@@ -18,8 +18,9 @@ import static com.agentui.app.Widgets.WRAP;
 import static com.agentui.app.Widgets.lp;
 
 /**
- * Subscription usage — how much of each plan's five-hour and weekly quota is
- * already spent, one meter per window.
+ * Subscription usage — how much of each plan's quota is already spent, one
+ * meter per window: five-hour and weekly for Claude and Codex, the monthly
+ * Vibe Code allowance for Mistral.
  *
  * <p>Reached from the project list rather than from a session, because the
  * quotas belong to <em>plans</em> and not to agents: one subscription can back
@@ -234,8 +235,15 @@ public class UsageActivity extends Activity {
         card.addView(head);
 
         if (plan.hasWindows()) {
-            card.addView(windowBlock("5-hour", plan.fiveHour, plan, nowSeconds, 16));
-            card.addView(windowBlock("Weekly", plan.weekly, plan, nowSeconds, 18));
+            // The Mistral plan has one window — the subscription's monthly
+            // Vibe Code allowance — so the 5-hour and weekly meters are not
+            // its shape.
+            if (Usage.MISTRAL.equals(plan.key)) {
+                card.addView(windowBlock("Monthly", plan.monthly, plan, nowSeconds, 16));
+            } else {
+                card.addView(windowBlock("5-hour", plan.fiveHour, plan, nowSeconds, 16));
+                card.addView(windowBlock("Weekly", plan.weekly, plan, nowSeconds, 18));
+            }
         }
 
         String detail = detail(plan);
